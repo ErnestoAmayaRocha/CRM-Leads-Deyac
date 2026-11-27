@@ -37,6 +37,30 @@ export const useLeadsStore = defineStore('leads', () => {
     }
   }
 
+  async function createLead(payload) {
+    try {
+      const res = await leadsService.create(payload)
+      ui.success(res.created ? 'Lead creado correctamente' : 'Lead existente actualizado')
+      await fetchLeads()
+      return res
+    } catch (e) {
+      ui.error('Error al crear lead: ' + e.message)
+      throw e
+    }
+  }
+
+  async function importLeads(rows, triggerResearch = false) {
+    try {
+      const summary = await leadsService.importBulk(rows, triggerResearch)
+      ui.success(`Importación lista: ${summary.created} creados, ${summary.updated} actualizados`)
+      await fetchLeads()
+      return summary
+    } catch (e) {
+      ui.error('Error al importar leads: ' + e.message)
+      throw e
+    }
+  }
+
   async function updateLead(id, payload) {
     try {
       const updated = await leadsService.update(id, payload)
@@ -51,5 +75,17 @@ export const useLeadsStore = defineStore('leads', () => {
     }
   }
 
-  return { leads, currentLead, loading, total, page, pageSize, fetchLeads, fetchLead, updateLead }
+  return {
+    leads,
+    currentLead,
+    loading,
+    total,
+    page,
+    pageSize,
+    fetchLeads,
+    fetchLead,
+    createLead,
+    importLeads,
+    updateLead,
+  }
 })

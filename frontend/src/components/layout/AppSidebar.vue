@@ -1,7 +1,7 @@
 <script setup>
-import { computed } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
 import { useUiStore } from '@/stores/ui.js'
+import SidebarIcon from './SidebarIcon.vue'
 
 const ui    = useUiStore()
 const route = useRoute()

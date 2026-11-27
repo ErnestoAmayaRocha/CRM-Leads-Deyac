@@ -87,11 +87,16 @@ router.post('/:id/approve', authenticate, async (req, res, next) => {
     if (error) throw error
     if (!data) return res.status(400).json({ message: 'El mensaje no está pendiente de aprobación' })
 
-    // Encolar envío de email
-    await emailQueue.add('send-email', { messageId: data.id }, { jobId: `email-${data.id}` })
+    // Encolar envío de email si Redis está disponible
+    if (emailQueue) {
+      await emailQueue.add('send-email', { messageId: data.id }, { jobId: `email-${data.id}` })
+    }
 
     await logActivity({ entity_id: data.id, entity_type: 'message', action: 'message_approved', performed_by: req.user.id })
-    res.json({ message: 'Mensaje aprobado y encolado para envío', data })
+    res.json({
+      message: emailQueue ? 'Mensaje aprobado y encolado para envío' : 'Mensaje aprobado (envío pendiente de configurar Resend + Redis)',
+      data,
+    })
   } catch (err) { next(err) }
 })
 

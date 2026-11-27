@@ -5,10 +5,13 @@ import { supabase } from '../config/database.js'
 import { logActivity } from '../modules/activity/activity.service.js'
 import { logger } from '../utils/logger.js'
 
-const resend = new Resend(process.env.RESEND_API_KEY)
-
 export function createEmailWorker() {
+  const resend = process.env.RESEND_API_KEY
+    ? new Resend(process.env.RESEND_API_KEY)
+    : null
+
   return new Worker('email', async (job) => {
+    if (!resend) throw new Error('RESEND_API_KEY no configurado')
     const { messageId } = job.data
     logger.info({ messageId, jobId: job.id }, 'Enviando email')
 

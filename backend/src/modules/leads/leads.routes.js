@@ -1,11 +1,33 @@
 import { Router } from 'express'
 import { authenticate } from '../../middleware/auth.js'
 import { supabase } from '../../config/database.js'
-import { researchQueue } from '../../config/bullmq.js'
+import { enqueueResearch } from '../../config/bullmq.js'
 import { logActivity } from '../activity/activity.service.js'
+import { upsertLead, importLeads } from './leads.service.js'
+import { normalizeLeadPayload } from './leadPayload.mapper.js'
+import { runLeadResearch } from '../research/research.service.js'
+import { generateLeadMessage } from '../messages/messages.service.js'
 import { z } from 'zod'
 
 const router = Router()
+
+const createSchema = z.object({
+  first_name:    z.string().trim().optional().default(''),
+  last_name:     z.string().trim().optional().default(''),
+  email:         z.string().trim().email('Email inválido'),
+  phone:         z.string().trim().optional().nullable(),
+  job_title:     z.string().trim().optional().nullable(),
+  company_name:  z.string().trim().optional().nullable(),
+  linkedin_url:  z.string().trim().url('URL de LinkedIn inválida').optional().nullable().or(z.literal('')),
+  source:        z.string().trim().optional().default('manual'),
+  priority:      z.enum(['low', 'medium', 'high']).optional().default('medium'),
+  custom_fields: z.record(z.unknown()).optional(),
+})
+
+const importSchema = z.object({
+  leads:           z.array(createSchema).min(1, 'Debes enviar al menos un lead').max(500, 'Máximo 500 leads por lote'),
+  triggerResearch: z.boolean().optional().default(false),
+})
 
 const updateSchema = z.object({
   first_name:   z.string().min(1).optional(),
@@ -44,6 +66,55 @@ router.get('/', authenticate, async (req, res, next) => {
   } catch (err) { next(err) }
 })
 
+// POST /api/leads — crear lead manualmente
+router.post('/', authenticate, async (req, res, next) => {
+  try {
+    const normalized = normalizeLeadPayload(req.body)
+    const parsed = createSchema.safeParse(normalized)
+    if (!parsed.success) {
+      return res.status(400).json({ message: 'Datos inválidos', errors: parsed.error.flatten() })
+    }
+
+    const payload = {
+      ...parsed.data,
+      linkedin_url: parsed.data.linkedin_url || null,
+    }
+
+    const { lead, created } = await upsertLead(payload, {
+      performedBy: req.user.id,
+      action: 'lead_created_manually',
+    })
+
+    res.status(created ? 201 : 200).json({ lead, created })
+  } catch (err) { next(err) }
+})
+
+// POST /api/leads/import — importación masiva (CSV / Google Sheets)
+router.post('/import', authenticate, async (req, res, next) => {
+  try {
+    const rawLeads = Array.isArray(req.body?.leads)
+      ? req.body.leads.map((row) => normalizeLeadPayload(row))
+      : req.body?.leads
+
+    const parsed = importSchema.safeParse({ ...req.body, leads: rawLeads })
+    if (!parsed.success) {
+      return res.status(400).json({ message: 'Datos inválidos', errors: parsed.error.flatten() })
+    }
+
+    const normalized = parsed.data.leads.map((l) => ({
+      ...l,
+      linkedin_url: l.linkedin_url || null,
+    }))
+
+    const summary = await importLeads(normalized, {
+      performedBy: req.user.id,
+      triggerResearch: parsed.data.triggerResearch,
+    })
+
+    res.status(200).json(summary)
+  } catch (err) { next(err) }
+})
+
 // GET /api/leads/:id
 router.get('/:id', authenticate, async (req, res, next) => {
   try {
@@ -78,12 +149,20 @@ router.patch('/:id', authenticate, async (req, res, next) => {
   } catch (err) { next(err) }
 })
 
-// POST /api/leads/:id/research — disparar investigación manual
+// POST /api/leads/:id/research — disparar investigación y generar mensaje
 router.post('/:id/research', authenticate, async (req, res, next) => {
   try {
-    await researchQueue.add('research-lead', { leadId: req.params.id }, { jobId: `research-manual-${req.params.id}-${Date.now()}` })
+    const queued = await enqueueResearch(req.params.id, `research-manual-${req.params.id}-${Date.now()}`)
     await logActivity({ entity_id: req.params.id, entity_type: 'lead', action: 'research_triggered_manually', performed_by: req.user.id })
-    res.json({ message: 'Investigación encolada' })
+
+    if (queued) {
+      return res.json({ queued: true, message: 'Investigación encolada en segundo plano' })
+    }
+
+    // Sin Redis: ejecutar directamente para que funcione de inmediato
+    const research = await runLeadResearch(req.params.id)
+    const generatedMessage = await generateLeadMessage(req.params.id, research.id)
+    res.json({ queued: false, research, generatedMessage, message: 'Investigación y mensaje generados' })
   } catch (err) { next(err) }
 })
 

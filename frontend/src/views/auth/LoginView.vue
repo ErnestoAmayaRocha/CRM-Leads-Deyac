@@ -46,6 +46,16 @@ async function submit() {
       <div class="bg-white rounded-2xl shadow-2xl p-8">
         <h2 class="text-xl font-semibold text-gray-900 mb-6">Iniciar sesión</h2>
 
+        <!-- Aviso si falta configurar .env -->
+        <div
+          v-if="auth.configMissing"
+          class="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800"
+        >
+          <strong>Configuración pendiente:</strong> copia <code>frontend/.env.example</code> a
+          <code>frontend/.env</code> y agrega tu <code>VITE_SUPABASE_URL</code> y
+          <code>VITE_SUPABASE_ANON_KEY</code>.
+        </div>
+
         <form @submit.prevent="submit" class="space-y-4">
           <!-- Email -->
           <div>
